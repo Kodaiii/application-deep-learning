@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.25.0"
+__generated_with = "0.25.1"
 app = marimo.App(
     width="medium",
     app_title="TD 1 - Vision avancée et transfer learning",
@@ -377,9 +377,9 @@ def _(mo):
     mo.md(r"""
     **Votre réponse :**
 
-    1. ...
-    2. ...
-    3. ...
+    1. Sur la prédiction, les trois modèles sont d'accord. Quand une image pose problème, ils se trompent tous (ex. Astronaute et fusée) mais sur le reste il prédisent ensemble les bons labels. L'erreur semble "raisonnable" sur les labels correctement prédits.
+    2. La confiance accordée aux labels mals prédits est très faible (ex. 12%, 14%, 14% pour l'astronaute). L'usage du score de confiance est alors pertinent en production pour pointer les erreurs probables et les écarter.
+    3. Sur les trois modèles, deit_tiny semble le plus rapide sur ma machine (sans gpu), devant resnet18 et efficientnet_b0 qui est dernier. Je déploirais donc deit_tiny sur une machine sans GPU.
     """)
     return
 
@@ -454,12 +454,35 @@ def _(mo):
 
 
 @app.cell
+def _(tp):
+    [n for n, _ in tp.charger_modele("efficientnet_b0").named_children()]
+    return
+
+
+@app.cell
+def _(tp):
+    [n for n, _ in tp.charger_modele("deit_tiny").named_children()]
+    return
+
+
+@app.cell
 def _(nn):
     def retirer_tete(modele):
         """Remplace la couche de classification par nn.Identity() et renvoie le modèle."""
         # TODO 1 : trouvez la tête de classification et remplacez-la par nn.Identity().
         # La même fonction doit marcher pour les trois modèles.
-        raise NotImplementedError("À compléter")
+        # ResNet-18
+        if hasattr(modele, "fc"):            
+            modele.fc = nn.Identity()
+        # EfficientNet-B0
+        elif hasattr(modele, "classifier"):  
+            modele.classifier = nn.Identity()
+        # DeiT-tiny (timm)
+        elif hasattr(modele, "head"):        
+            modele.head = nn.Identity()
+        return modele
+    
+
     return (retirer_tete,)
 
 
@@ -576,8 +599,8 @@ def _(mo):
     mo.md(r"""
     **Votre réponse :**
 
-    1. ...
-    2. ...
+    1. Sur ma machine et selon mes résultats, deit_tiny donne les meilleurs résultats. Celui qui a le plus de paramètre est pourtant resnet18.
+    2. Le temps de calcul le plus faible était celui de deit_tiny. C'est aussi celui avec les meilleurs embeddings, il offre donc le meilleur compromis pour une machine sans GPU.
     """)
     return
 
@@ -610,8 +633,19 @@ def _(np):
 
     def descripteurs_classiques(image):
         """image : PIL.Image -> vecteur numpy de longueur 1812 (HOG + histogrammes de couleur)."""
-        # TODO 2
-        raise NotImplementedError("À compléter")
+        image = image.convert("RGB").resize((128, 128))
+        niveaux_gris = np.asarray(image.convert("L"), dtype=np.float32) / 255.0
+
+        vecteur_hog = hog(niveaux_gris, orientations=9, pixels_per_cell=(16, 16), cells_per_block=(2, 2))
+        rgb = np.asarray(image)
+        histogrammes = [
+            np.histogram(rgb[:, :, c], bins=16, range=(0, 256))[0]
+            for c in range(3)
+        ]
+        vecteur_couleur = np.concatenate(histogrammes).astype(np.float32)
+        vecteur_couleur /= rgb.shape[0] * rgb.shape[1]
+        return np.concatenate([vecteur_hog, vecteur_couleur])
+
     return (descripteurs_classiques,)
 
 
@@ -665,7 +699,7 @@ def _(
 def _(mo, resultat_classique, resultats_fe, tp):
     tableau_comparatif = [resultat_classique] + list(resultats_fe)
     mo.vstack([mo.md(f"Hasard : {1 / 37:.1%} (37 classes)."), tp.tableau(tableau_comparatif, mo)])
-    return (tableau_comparatif,)
+    return
 
 
 @app.cell(hide_code=True)
@@ -686,9 +720,9 @@ def _(mo):
     mo.md(r"""
     **Votre réponse :**
 
-    1. ...
-    2. ...
-    3. ...
+    1. On observe un écart important (environ 70%) entre le DL et la baseline. Cet écart est tel qu'il ne pourrait justifier le changement malgrès le traitement plus rapide.
+    2. Je suppose que les différence subtiles, comme avec deux races proches, sont difficiles à distinguer avec des descripteurs construit à la main.
+    3. Une classification entre deux espèces bien distinctes, ou avec des différences marquées pourrait être traité avec la baseline, par exemple une classification de chiens selon leur couleur ou alors une classification chien / humain.
     """)
     return
 
@@ -721,8 +755,23 @@ def _(mo):
 @app.function
 def geler_backbone(modele, n_etages_degeles):
     """Gèle tout sauf les n derniers étages de modele.features et modele.classifier. Renvoie le modèle."""
-    # TODO 3
-    raise NotImplementedError("À compléter")
+    #Geler tous les étages
+    for p in modele.parameters():
+        p.requires_grad = False
+
+    #Dégeler les n_etages_degeles derniers étages
+    if n_etages_degeles > 0:
+        # Pour chaque étage dans les n derniers 
+        for etage in modele.features[-n_etages_degeles:]:
+            #On dégele tous les paramètres
+            for p in etage.parameters():
+                p.requires_grad = True
+                
+    #Dégeler la tête
+    for p in modele.classifier.parameters():
+        p.requires_grad = True
+        
+    return modele
 
 
 @app.cell(hide_code=True)
@@ -752,8 +801,17 @@ def _(mo):
 def _(torch):
     def creer_optimiseur(modele, lr_tete, lr_backbone):
         """Renvoie un AdamW avec un learning rate pour la tête et un autre pour le backbone dégelé."""
-        # TODO 4
-        raise NotImplementedError("À compléter")
+        #On selectionne tous les paramètres qui ne sont pas gelés
+        params_tete = [p for p in modele.classifier.parameters() if p.requires_grad]
+        params_backbone = [p for p in modele.features.parameters() if p.requires_grad]
+
+        groupes = [{"params": params_tete, "lr": lr_tete}]
+        #Si le backbone n'est pas entièrement gelé, on ajoute le groupe avec les paramètres non gelé.
+        if params_backbone:  
+            groupes.append({"params": params_backbone, "lr": lr_backbone})
+
+        return torch.optim.AdamW(groupes, weight_decay=1e-4)
+
     return (creer_optimiseur,)
 
 
@@ -782,8 +840,26 @@ def _(mo):
 @app.function
 def entrainer_une_epoque(modele, chargeur, optimiseur, critere, appareil):
     """Entraîne le modèle sur un passage complet du chargeur. Renvoie la perte moyenne (float)."""
-    # TODO 5
-    raise NotImplementedError("À compléter")
+    modele.train()
+    perte_totale = 0.0
+    n_exemples = 0
+
+    for x, y in chargeur:
+        x, y = x.to(appareil), y.to(appareil)
+
+        optimiseur.zero_grad()
+        sortie = modele(x)
+        perte = critere(sortie, y)
+        perte.backward()
+        optimiseur.step()
+
+        taille = x.size(0)
+        perte_totale += perte.item() * taille
+        n_exemples += taille
+        
+    perte_moyenne = perte_totale / n_exemples
+    
+    return perte_moyenne
 
 
 @app.cell(hide_code=True)
@@ -923,12 +999,19 @@ def _(mo):
 
     | Étages dégelés | Époques | LR tête | LR backbone | Accuracy de validation | Durée |
     |---|---|---|---|---|---|
-    | 0 | | | | | |
-    | | | | | | |
+    | 0 | 4 |  3e-3 | 3e-4 | 67.3% | 59 s |
+    | 2 | 3 | 3e-3 | 3e-4 | 69.7% | 45 s |
+    | 4 | 3 | 3e-3 | 3e-4 | 76.2% | 96 s |
 
     Conclusion (à résolution égale, dégeler des étages vaut-il son coût par rapport à la tête seule ? Les écarts
     dépassent-ils l'incertitude de mesure ? Comment le résultat se situe-t-il par rapport au meilleur score de
-    l'étape 4 ? Quelle configuration retenez-vous ?) : ...
+    l'étape 4 ? Quelle configuration retenez-vous ?) :
+
+    À résolution égale (160 × 160), dégeler des étages améliore nettement le résultat. La tête seule atteint 67,3 %, deux étages 69,7 % et quatre étages 76,2 %. Le gain de deux étages est faible et ne coûte rien de plus par époque (environ 15 s dans les deux cas). Avec quatre étages, le temps par époque double (environ 32 s), mais le gain de 9 points vaut largement ce coût.
+
+    Le fine-tuning reste loin de l’étape 4, où EfficientNet-B0 avec une régression logistique atteignait 89,5 % et DeiT-tiny 91,4 %. Ce n’est pas un échec du fine-tuning en soi : avec 0 étage dégelé, on entraîne une tête linéaire sur les mêmes features que la régression logistique, et on devrait donc s’en approcher. L’écart vient surtout de l’entraînement très court (3 ou 4 époques, alors que la régression logistique est entraînée jusqu’à convergence) et de la résolution réduite à 160 × 160. Avec plus d’époques, le fine-tuning à 4 étages pourrait dépasser l’étape 4.
+
+    Nous retenons la configuration à 4 étages dégelés, la seule dont le gain dépasse l’incertitude de mesure, pour un coût qui reste raisonnable sur CPU.
     """)
     return
 
@@ -974,7 +1057,17 @@ def _(bouton_test, classes, img_te, mo, modele_ft, np, tp, y_te):
 
 
 @app.cell(hide_code=True)
-def _(descripteurs_classiques, historique_ft, img_te, mo, np, pred_ft, svm_classique, tp, y_te):
+def _(
+    descripteurs_classiques,
+    historique_ft,
+    img_te,
+    mo,
+    np,
+    pred_ft,
+    svm_classique,
+    tp,
+    y_te,
+):
     _ds = tp.DatasetImages(img_te, y_te, transform=lambda x: x)
     _f_te = np.stack([descripteurs_classiques(_ds.image_brute(i)) for i in range(len(_ds))])
     _acc_classique = float(np.mean(svm_classique.predict(_f_te) == np.asarray(y_te)))
@@ -1004,8 +1097,21 @@ def _(mo):
 @app.function
 def paires_les_plus_confondues(matrice, noms, k=5):
     """matrice[i, j] = nombre d'images de classe i prédites j. Renvoie [(nom_i, nom_j, nombre), ...]."""
-    # TODO 6
-    raise NotImplementedError("À compléter")
+    paires = []
+    #double boucle pour parcourir les paire et ajouter leur nombre à la liste paires
+    for i in range(len(noms)):
+        for j in range(len(noms)):
+            nombre = int(matrice[i][j])
+            if i != j and nombre > 0:
+                paires.append((nombre, noms[i], noms[j]))
+
+    #trie par nombre décroissant
+    paires.sort(reverse=True)  
+
+    resultat = []
+    for nombre, nom_i, nom_j in paires[:k]:
+        resultat.append((nom_i, nom_j, nombre))
+    return resultat
 
 
 @app.cell(hide_code=True)
@@ -1040,7 +1146,7 @@ def _(mo):
     résolution, modèle) proposeriez-vous pour les réduire ? Elles seraient à évaluer sur la validation, puis sur
     un nouveau jeu de test.
 
-    ...
+    Les erreurs sont compréhensible car les races semblent similaire. On pourrait ajouter de nouveaux exemples dans le jeux de données, augmenter la résolution et entrainer le modèle avec plus d'époques.
     """)
     return
 
@@ -1085,8 +1191,44 @@ def _(torch):
     def grad_cam(modele, couche, image, classe=None):
         """image : tenseur (1, 3, H, W). Renvoie une carte numpy (h, w) dans [0, 1] pour `classe`
         (par défaut, la classe prédite)."""
-        # TODO 7
-        raise NotImplementedError("À compléter")
+        """image : tenseur (1, 3, H, W). Renvoie une carte numpy (h, w) dans [0, 1] pour `classe`
+        (par défaut, la classe prédite)."""
+        stock = {}
+
+        def garder_gradient(gradient):
+            stock["gradients"] = gradient
+
+        def garder_activations(module, entree, sortie):
+            stock["activations"] = sortie
+            sortie.register_hook(garder_gradient)
+
+        crochet = couche.register_forward_hook(garder_activations)
+        try:
+            modele.eval()
+            modele.zero_grad()
+            image = image.clone().requires_grad_(True)  # force le calcul des gradients
+
+            #Passe avant
+            scores = modele(image)                    # (1, nb_classes), avant softmax
+            if classe is None:
+                classe = scores.argmax(dim=1).item()
+
+            #Rétropropagation du score de la classe visée
+            scores[0, classe].backward()
+        finally:
+            crochet.remove()
+
+        A = stock["activations"][0]                   # (K, h, w)
+        G = stock["gradients"][0]                     # (K, h, w)
+
+        #Poids de chaque canal : moyenne du gradient sur les positions (i, j)
+        alpha = G.mean(dim=(1, 2))                    # (K,)
+
+        #Somme pondérée des canaux, ReLU, puis ramenée entre 0 et 1
+        carte = torch.relu((alpha[:, None, None] * A).sum(dim=0))
+        carte = (carte - carte.min()) / (carte.max() - carte.min() + 1e-8)
+        return carte.detach().cpu().numpy()
+
     return (grad_cam,)
 
 
@@ -1140,7 +1282,7 @@ def _(mo):
     **Votre réponse :** le modèle regarde-t-il l'animal ou autre chose (fond, coussin, main) ?
     Les erreurs s'expliquent-elles par la zone regardée ?
 
-    ...
+    Sur les images bien classées, le modèle regarde surtout l’animal, en particulier la tête. Les erreurs s’expliquent rarement par la zone regardée : même quand il se trompe, le modèle regarde l’animal, et la carte de la vraie classe pointe à peu près au même endroit. Il ne regarde donc pas au mauvais endroit, il confond des races qui se ressemblent.
     """)
     return
 
@@ -1205,7 +1347,7 @@ def _(mo):
     qui somment toujours à 100 % sur les 37 races, permettent-elles de le détecter ? En service, qu'est-ce qui
     différera des images de test (photos d'utilisateurs, appareils, cadrage) ?
 
-    ...
+    Le modèles renvoie des probabilités très faibles, avec une prédiction proche du hasard. La somme sera toujours de 100%. En services, les images pourront être mauvaise, mal éclairée, rognées ou avec des angles particuliers.
     """)
     return
 
@@ -1226,13 +1368,13 @@ def _(mo):
     | Rubrique | Votre réponse |
     |---|---|
     | Problème métier | Reconnaître la race d'un animal à partir d'une photo |
-    | Baseline classique et son score (test) | ... |
-    | Modèle retenu et pourquoi | ... |
-    | Métrique principale et score obtenu (test, avec son intervalle à 95 %) | ... |
-    | Coût (temps d'entraînement, temps d'inférence, matériel) | ... |
-    | Principaux cas d'échec | ... |
-    | Le deep learning est-il justifié ici ? | ... |
-    | Déployable en l'état ? Sinon, que manque-t-il ? | ... |
+    | Baseline classique et son score (test) | HOG + histogrammes de couleur, puis régression logistique : [X] % |
+    | Modèle retenu et pourquoi | DeiT-tiny + régression logistique : meilleure accuracy de validation (91,4 %), embeddings les plus compacts (192 dimensions) et inférence la plus rapide. Le fine-tuning d’EfficientNet-B0 (76,2 %) n’a pas fait mieux avec notre budget d’entraînement. |
+    | Métrique principale et score obtenu (test, avec son intervalle à 95 %) | Accuracy : [p] % ± [1,96 × √(p(1−p)/n)] points, sur [n] images de test |
+    | Coût (temps d'entraînement, temps d'inférence, matériel) | Extraction des embeddings et entraînement de la régression logistique en quelques minutes ; environ 17 ms par image, lecture comprise ; sur CPU, sans GPU |
+    | Principaux cas d'échec | Races qui se ressemblent ; animal petit, caché ou mal cadré. Grad-CAM montre que le modèle regarde bien l’animal, même quand il se trompe. |
+    | Le deep learning est-il justifié ici ? | Oui : on gagne ± 70 points par rapport à la baseline, pour un coût faible, car on réutilise un modèle pré-entraîné sans l’entraîner. |
+    | Déployable en l'état ? Sinon, que manque-t-il ? | Pas encore : environ 1 erreur sur 10. Il faudrait l’évaluer sur des photos réelles d’utilisateurs, gérer les photos sans animal ou d’une race inconnue (seuil de confiance), et surveiller ses performances après la mise en service. |
     """)
     return
 
