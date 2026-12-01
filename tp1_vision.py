@@ -481,7 +481,7 @@ def _(nn):
         elif hasattr(modele, "head"):        
             modele.head = nn.Identity()
         return modele
-    
+
 
     return (retirer_tete,)
 
@@ -1371,7 +1371,7 @@ def _(mo):
     | Baseline classique et son score (test) | HOG + histogrammes de couleur, puis régression logistique : [X] % |
     | Modèle retenu et pourquoi | DeiT-tiny + régression logistique : meilleure accuracy de validation (91,4 %), embeddings les plus compacts (192 dimensions) et inférence la plus rapide. Le fine-tuning d’EfficientNet-B0 (76,2 %) n’a pas fait mieux avec notre budget d’entraînement. |
     | Métrique principale et score obtenu (test, avec son intervalle à 95 %) | Accuracy : [p] % ± [1,96 × √(p(1−p)/n)] points, sur [n] images de test |
-    | Coût (temps d'entraînement, temps d'inférence, matériel) | Extraction des embeddings et entraînement de la régression logistique en quelques minutes ; environ 17 ms par image, lecture comprise ; sur CPU, sans GPU |
+    | Coût (temps d'entraînement, temps d'inférence, matériel) | Extraction des embeddings et entraînement de la régression logistique en quelques minutes, environ 17 ms par image, lecture comprise, sur CPU, sans GPU |
     | Principaux cas d'échec | Races qui se ressemblent ; animal petit, caché ou mal cadré. Grad-CAM montre que le modèle regarde bien l’animal, même quand il se trompe. |
     | Le deep learning est-il justifié ici ? | Oui : on gagne ± 70 points par rapport à la baseline, pour un coût faible, car on réutilise un modèle pré-entraîné sans l’entraîner. |
     | Déployable en l'état ? Sinon, que manque-t-il ? | Pas encore : environ 1 erreur sur 10. Il faudrait l’évaluer sur des photos réelles d’utilisateurs, gérer les photos sans animal ou d’une race inconnue (seuil de confiance), et surveiller ses performances après la mise en service. |
