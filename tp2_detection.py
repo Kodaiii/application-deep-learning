@@ -305,6 +305,7 @@ def _(np):
             restants = [i for i in restants if iou(boites[meilleur], boites[i]) <= seuil_iou]
 
         return gardes
+
     return (nms,)
 
 
@@ -538,6 +539,7 @@ def _(cv2, np):
             if aire >= aire_min:
                 boites.append([int(x), int(y), int(x + largeur), int(y + hauteur)])
         return boites
+
     return (boites_depuis_masque,)
 
 
