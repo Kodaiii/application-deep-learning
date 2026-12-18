@@ -241,8 +241,24 @@ def _(mo):
 @app.function
 def iou(boite_a, boite_b):
     """IoU entre deux boîtes [x1, y1, x2, y2]. Renvoie un float dans [0, 1]."""
-    # TODO 1
-    raise NotImplementedError("À compléter")
+    #Coins de l'intersection
+    x1 = max(boite_a[0], boite_b[0])
+    y1 = max(boite_a[1], boite_b[1])
+    x2 = min(boite_a[2], boite_b[2])
+    y2 = min(boite_a[3], boite_b[3])
+
+    #Largeur et hauteur ramenées à 0 si les boîtes ne se touchent pas
+    largeur = max(0, x2 - x1)
+    hauteur = max(0, y2 - y1)
+    intersection = largeur * hauteur
+
+    aire_a = (boite_a[2] - boite_a[0]) * (boite_a[3] - boite_a[1])
+    aire_b = (boite_b[2] - boite_b[0]) * (boite_b[3] - boite_b[1])
+    union = aire_a + aire_b - intersection
+
+    if union <= 0:
+        return 0.0
+    return float(intersection / union)
 
 
 @app.cell(hide_code=True)
@@ -277,8 +293,18 @@ def _(mo):
 def _(np):
     def nms(boites, scores, seuil_iou):
         """Non-Maximum Suppression. Renvoie la liste des indices conservés, par score décroissant."""
-        # TODO 2
-        raise NotImplementedError("À compléter")
+        #Indices triés par score décroissant
+        restants = list(np.argsort(-np.asarray(scores)))
+        gardes = []
+
+        while restants:
+            #On garde la meilleure boîte restante et on la retire de la liste
+            meilleur = restants.pop(0)
+            gardes.append(int(meilleur))
+            #On retire toutes celles qui la recouvrent trop
+            restants = [i for i in restants if iou(boites[meilleur], boites[i]) <= seuil_iou]
+
+        return gardes
     return (nms,)
 
 
@@ -392,7 +418,7 @@ def _(mo):
 @app.cell
 def _(mo):
     mo.md(r"""
-    **Votre réponse :** ...
+    **Votre réponse :** Non, les classes ne sont pas équilibrées : on a environ 1700 boîtes pour `boots` et `Person`, mais seulement 231 pour `no_goggle` et 245 pour `forklift`. La classe qui risque d'être la plus mal détectée est `no_goggle`, et ensuite `no_helmet` : elles sont rares (231 et 563 boîtes) et ce sont les plus petites boîtes du jeu (environ 0,05 % de l'image en médiane). C'est embêtant car `no_helmet` est justement la classe qui compte pour la sécurité : c'est elle qui doit déclencher une alerte.
     """)
     return
 
@@ -503,8 +529,15 @@ def _(mo):
 def _(cv2, np):
     def boites_depuis_masque(masque, aire_min):
         """Une boîte [x1, y1, x2, y2] par composante connexe d'au moins aire_min pixels."""
-        # TODO 3
-        raise NotImplementedError("À compléter")
+        n, etiquettes, stats, centres = cv2.connectedComponentsWithStats(masque.astype(np.uint8))
+
+        boites = []
+        #On commence à 1 : la ligne 0 est le fond
+        for i in range(1, n):
+            x, y, largeur, hauteur, aire = stats[i]
+            if aire >= aire_min:
+                boites.append([int(x), int(y), int(x + largeur), int(y + hauteur)])
+        return boites
     return (boites_depuis_masque,)
 
 
@@ -539,8 +572,32 @@ def _(mo):
 @app.function
 def evaluer_detections(predictions, verites, seuil_iou=0.5):
     """predictions : liste de (boite, score) ; verites : liste de boîtes. Renvoie tp, fp, fn, precision, rappel."""
-    # TODO 4
-    raise NotImplementedError("À compléter")
+    #Prédictions triées par score décroissant
+    predictions = sorted(predictions, key=lambda p: p[1], reverse=True)
+    associees = [False] * len(verites)
+    tp, fp = 0, 0
+
+    for boite, score in predictions:
+        #On cherche la vérité libre avec la plus grande IoU
+        meilleure_iou, meilleur_j = 0.0, -1
+        for j, verite in enumerate(verites):
+            if not associees[j]:
+                v = iou(boite, verite)
+                if v > meilleure_iou:
+                    meilleure_iou, meilleur_j = v, j
+
+        if meilleur_j >= 0 and meilleure_iou >= seuil_iou:
+            tp += 1
+            associees[meilleur_j] = True
+        else:
+            fp += 1
+
+    #Les vérités jamais associées sont des oublis
+    fn = len(verites) - sum(associees)
+
+    precision = tp / (tp + fp) if tp + fp > 0 else 0.0
+    rappel = tp / (tp + fn) if tp + fn > 0 else 0.0
+    return {"tp": tp, "fp": fp, "fn": fn, "precision": precision, "rappel": rappel}
 
 
 @app.cell(hide_code=True)
@@ -683,8 +740,8 @@ def _(mo):
     mo.md(r"""
     **Votre réponse :**
 
-    1. ...
-    2. ...
+    1. Sur la validation, la baseline a une précision de 34,4 % et un rappel de 6,6 % (F1 = 0,11 : 11 casques trouvés, 21 fausses alertes, 155 oublis). Elle oublie presque tous les casques, car la plupart sont blancs (ou bleus, rouges) et la règle ne cherche que le jaune et l'orange. Les fausses alertes viennent des autres objets jaunes ou orange de la scène : gilets, gants, engins, panneaux.
+    2. Non. La baseline cherche une couleur, elle ne peut pas détecter quelque chose qui n'est pas là. Pour détecter une absence de casque, il faudrait d'abord trouver la tête de la personne, puis vérifier qu'il n'y a pas de casque dessus, ce qu'une règle de couleur ne sait pas faire.
     """)
     return
 
@@ -807,9 +864,9 @@ def _(mo):
     mo.md(r"""
     **Votre réponse :**
 
-    1. ...
-    2. ...
-    3. ...
+    1. Sur la validation, le modèle fourni a un mAP@0.5 de 0,668 (0,445 en mAP@0.5:0.95). Les mieux détectées sont `goggles` (0,883), `Person` (0,877), `vest` (0,837) et `forklift` (0,814). Les moins bien détectées sont `no_goggle` (0,049) et `no_helmet` (0,448). Ce sont justement les classes rares et avec les plus petites boîtes (0,05 à 0,06 % de l'image). `Person` et `forklift` sont grandes, et `Person` a beaucoup d'exemples. Mon fine-tuning court n'arrive qu'à 0,128 de mAP@0.5.
+    2. Le mAP@0.5:0.95 fait la moyenne sur des seuils d'IoU de plus en plus stricts (jusqu'à 0,95) : une boîte correcte à 0,95 l'est aussi à 0,5, donc l'AP ne peut que baisser quand le seuil monte. L'écart le plus grand est pour `goggles` (0,883 contre 0,401), puis `forklift`, `gloves` et `helmet`. Ce sont surtout des petits objets : quelques pixels de décalage suffisent à faire chuter l'IoU, alors que la même erreur sur une grande boîte comme `Person` coûte peu.
+    3. Mon fine-tuning court (30 % des images soit 210, 2 époques, 320 px) a pris 39 s sur ma machine (CPU, sans GPU). Pour le modèle fourni, il y a 3,3 fois plus d'images, 10 fois plus d'époques et une résolution 1,7 fois plus coûteuse (416 / 320 au carré), donc 39 s x 3,3 x 10 x 1,7, soit environ 2200 s ou 37 minutes. C'est faisable pour un essai, mais pour un vrai projet (100 époques, plusieurs essais de réglages) il faut un GPU, sinon chaque essai prend des heures.
     """)
     return
 
@@ -849,8 +906,28 @@ def _(mo):
 @app.function
 def courbe_seuils(predictions_par_image, verites_par_image, seuils):
     """Précision, rappel et F1 cumulés sur toutes les images, pour chaque seuil de confiance."""
-    # TODO 5
-    raise NotImplementedError("À compléter")
+    resultat = {"seuil": [], "precision": [], "rappel": [], "f1": []}
+
+    for seuil in seuils:
+        tp, fp, fn = 0, 0, 0
+        #On additionne les comptes sur toutes les images
+        for predictions, verites in zip(predictions_par_image, verites_par_image):
+            gardees = [(b, s) for b, s in predictions if s >= seuil]
+            r = evaluer_detections(gardees, verites)
+            tp += r["tp"]
+            fp += r["fp"]
+            fn += r["fn"]
+
+        precision = tp / (tp + fp) if tp + fp > 0 else 0.0
+        rappel = tp / (tp + fn) if tp + fn > 0 else 0.0
+        f1 = 2 * precision * rappel / (precision + rappel) if precision + rappel > 0 else 0.0
+
+        resultat["seuil"].append(seuil)
+        resultat["precision"].append(precision)
+        resultat["rappel"].append(rappel)
+        resultat["f1"].append(f1)
+
+    return resultat
 
 
 @app.cell(hide_code=True)
@@ -1028,9 +1105,9 @@ def _(mo):
     mo.md(r"""
     **Votre réponse :**
 
-    1. ...
-    2. ...
-    3. ...
+    1. Je retiens un seuil de 0,10 pour `no_helmet`. Le meilleur F1 sur la validation est à 0,35 (précision 91 %, rappel 41 %), mais un oubli peut coûter un accident alors qu'une fausse alerte ne coûte que quelques secondes au superviseur. On privilégie donc le rappel : à 0,10, le rappel monte à 44 % pour une précision de 55 %. En dessous (0,05), on ne gagne que 5 points de rappel mais la précision tombe à 39 %, il y aurait trop de fausses alertes.
+    2. Sur le test, au seuil 0,10 : précision 56 % et rappel 50 %, un peu mieux que sur la validation (55 % et 44 %). Il y a 71 objets `no_helmet` dans la validation et 179 dans le test. Avec n = 179, le rappel est connu à environ ± 7 points (1,96 x racine de 0,5 x 0,5 / 179), et à ± 12 points sur la validation (n = 71). L'écart entre les deux reste donc dans l'incertitude de mesure : ces chiffres donnent un ordre de grandeur, pas une valeur précise. Pour `helmet` (seuil 0,35, le meilleur F1 de validation), le test donne une précision de 88 % et un rappel de 66 %, contre 25 % et 6 % pour la baseline couleur sur les mêmes images.
+    3. Les oublis sont surtout des têtes petites ou lointaines, de dos ou en partie cachées. Les fausses alertes viennent de têtes mal vues, ou de casques que le modèle prend pour une absence de casque, et de doublons sur une même personne.
     """)
     return
 
@@ -1109,7 +1186,7 @@ def _(mo):
 @app.cell
 def _(mo):
     mo.md(r"""
-    **Votre réponse :** ...
+    **Votre réponse :** Seule l'approche YOLO + SAM permet de compter les personnes, car elle donne un masque par personne (2, 2 et 5 personnes trouvées, pour 3, 2 et 4 annotées). DeepLab met toutes les personnes dans une seule région, on ne peut pas les séparer. DeepLab est le plus rapide sur ma machine (environ 150 ms par image contre 750 à 950 ms pour YOLO + SAM). J'utiliserais DeepLab quand on veut seulement savoir où il y a des personnes dans l'image (zone interdite, temps réel), et YOLO + SAM quand il faut compter ou suivre chaque personne, ou pour pré-annoter des données.
     """)
     return
 
@@ -1169,14 +1246,14 @@ def _(mo):
     | Rubrique | Votre réponse |
     |---|---|
     | Problème métier | Détecter les personnes sans casque sur un chantier |
-    | Baseline classique et son score (test, classe casque : elle ne détecte pas l'absence de casque) | ... |
-    | Modèle retenu et pourquoi | ... |
-    | Métrique principale et score obtenu (test, classe `no_helmet`, au seuil retenu) | ... |
-    | Seuil retenu et justification métier | ... |
-    | Coût (entraînement, inférence, matériel) ; pour l'inférence, le modèle fourni a la même architecture que le YOLOv8n de l'étape 4 | ... |
-    | Principaux cas d'échec | ... |
-    | Le deep learning est-il justifié ici ? | ... |
-    | Déployable en l'état ? Sinon, que manque-t-il ? | ... |
+    | Baseline classique et son score (test, classe casque : elle ne détecte pas l'absence de casque) | Seuillage de couleur HSV (jaune et orange) puis composantes connexes : précision 25 %, rappel 6 % (18 casques trouvés, 276 oubliés, 54 fausses alertes) |
+    | Modèle retenu et pourquoi | YOLOv8n fine-tuné 20 époques à 416 px (modèle fourni) : mAP@0.5 de 0,668 sur la validation, il détecte l'absence de casque, ce que la baseline ne sait pas faire, et c'est la plus petite version de YOLO, donc la plus rapide sur CPU. |
+    | Métrique principale et score obtenu (test, classe `no_helmet`, au seuil retenu) | Rappel : 50 % ± 7 points, sur 179 personnes sans casque dans le test (précision 56 %) |
+    | Seuil retenu et justification métier | 0,10 : un oubli peut coûter un accident, une fausse alerte quelques secondes à un superviseur, donc on privilégie le rappel plutôt que le meilleur F1 (0,35) |
+    | Coût (entraînement, inférence, matériel) ; pour l'inférence, le modèle fourni a la même architecture que le YOLOv8n de l'étape 4 | Entraînement estimé à environ 37 min sur ma machine (39 s pour le fine-tuning court), environ 35 ms par image en inférence, lecture comprise, sur CPU, sans GPU |
+    | Principaux cas d'échec | Têtes petites, lointaines ou cachées (oublis), casques pris pour une absence de casque (fausses alertes). `no_goggle` n'est presque jamais détecté (AP 0,049) |
+    | Le deep learning est-il justifié ici ? | Oui : la baseline couleur ne trouve que 6 % des casques et ne peut pas détecter une absence. YOLO trouve 66 % des casques avec 88 % de précision, pour un coût d'inférence faible. |
+    | Déployable en l'état ? Sinon, que manque-t-il ? | Non : il manque une personne sans casque sur deux. Il faudrait plus d'exemples de `no_helmet` (surtout des têtes petites et lointaines), un entraînement plus long à plus haute résolution, une évaluation sur les caméras réelles du chantier, et garder un humain pour valider les alertes. |
     """)
     return
 
